@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TRON Random Private Key Checker</title>
+  <script src="https://cdn.jsdelivr.net/npm/tronweb@5.3.2/dist/TronWeb.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0f0f13;
+      color: #e0e0e0;
+      padding: 20px;
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+    h1 {
+      text-align: center;
+      margin-bottom: 8px;
+      color: #00f0a8;
+      font-size: 1.6rem;
+    }
+    .subtitle {
+      text-align: center;
+      color: #888;
+      margin-bottom: 24px;
+      font-size: 0.9rem;
+    }
+    .controls {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+    button {
+      background: #00f0a8;
+      color: #000;
+      border: none;
+      padding: 12px 28px;
+      font-size: 1rem;
+      font-weight: 600;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    button:hover { background: #00d494; transform: translateY(-1px); }
+    button:disabled {
+      background: #333;
+      color: #777;
+      cursor: not-allowed;
+      transform: none;
+    }
+    .status {
+      text-align: center;
+      margin-bottom: 16px;
+      font-size: 0.95rem;
+      color: #aaa;
+      min-height: 24px;
+    }
+    .status.loading { color: #00f0a8; }
+    .status.error { color: #ff6b6b; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #1a1a22;
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 0.85rem;
+    }
+    th {
+      background: #22222c;
+      padding: 12px 10px;
+      text-align: left;
+      color: #00f0a8;
+      font-weight: 600;
+      position: sticky;
+      top: 0;
+    }
+    td {
+      padding: 10px;
+      border-top: 1px solid #2a2a35;
+      vertical-align: middle;
+      word-break: break-all;
+    }
+    tr:hover td { background: #22222c; }
+    .pk { font-family: monospace; font-size: 0.78rem; color: #ccc; }
+    .addr { font-family: monospace; color: #7dd3fc; }
+    .balance { color: #4ade80; font-weight: 600; }
+    .tx { color: #fbbf24; }
+    .empty { color: #666; }
+    .found {
+      background: #0d2818 !important;
+    }
+    .found td { border-color: #14532d; }
+    .note {
+      margin-top: 20px;
+      padding: 14px;
+      background: #1a1a22;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      color: #888;
+      line-height: 1.6;
+    }
+    .note strong { color: #ccc; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>TRON Random Private Key Checker</h1>
+    <p class="subtitle">Generate 50 random private key → cek balance & total transaksi</p>
+
+    <div class="controls">
+      <button id="btnGenerate" onclick="generateBatch()">Generate 50 Keys</button>
+      <button id="btnRefresh" onclick="generateBatch()" disabled>Refresh (Generate Ulang)</button>
+    </div>
+
+    <div id="status" class="status">Klik tombol di atas untuk memulai</div>
+
+    <div style="overflow-x: auto;">
+      <table id="resultTable" style="display:none;">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Private Key</th>
+            <th>Address</th>
+            <th>Balance (TRX)</th>
+            <th>Total Tx</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="note">
+      <strong>Catatan:</strong><br>
+      • Menggunakan TronGrid API (rate limit berlaku).<br>
+      • Kemungkinan menemukan wallet berisi sangat kecil (hampir mustahil).<br>
+      • Jangan simpan private key yang ditemukan di tempat tidak aman.<br>
+      • Tool ini hanya untuk edukasi / eksperimen.
+    </div>
+  </div>
+
+  <script>
+    // Inisialisasi TronWeb (mainnet)
+    const HttpProvider = TronWeb.providers.HttpProvider;
+    const fullNode = new HttpProvider('https://api.trongrid.io');
+    const solidityNode = new HttpProvider('https://api.trongrid.io');
+    const eventServer = new HttpProvider('https://api.trongrid.io');
+
+    const tronWeb = new TronWeb(fullNode, solidityNode, eventServer);
+
+    const tbody = document.getElementById('tbody');
+    const statusEl = document.getElementById('status');
+    const table = document.getElementById('resultTable');
+    const btnGenerate = document.getElementById('btnGenerate');
+    const btnRefresh = document.getElementById('btnRefresh');
+
+    function setStatus(msg, type = '') {
+      statusEl.textContent = msg;
+      statusEl.className = 'status ' + type;
+    }
+
+    function sleep(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    async function checkAccount(address) {
+      try {
+        // Balance
+        const balanceSun = await tronWeb.trx.getBalance(address);
+        const balance = tronWeb.fromSun(balanceSun);
+
+        // Total transaksi (menggunakan getAccount)
+        let txCount = 0;
+        try {
+          const account = await tronWeb.trx.getAccount(address);
+          // Beberapa node mengembalikan latest_opration_time atau free_net_usage dll
+          // Cara paling andal: cek transaction count via API
+          const res = await fetch(`https://api.trongrid.io/v1/accounts/${address}/transactions?limit=1`);
+          const data = await res.json();
+          if (data && data.meta && data.meta.page_size !== undefined) {
+            // TronGrid v1 tidak selalu kasih total, jadi kita coba endpoint lain
+          }
+          // Alternatif yang lebih reliable:
+          const info = await fetch(`https://apilist.tronscanapi.com/api/account?address=${address}`);
+          const infoData = await info.json();
+          if (infoData && infoData.transactions !== undefined) {
+            txCount = infoData.transactions;
+          } else if (infoData && infoData.totalTransactionCount !== undefined) {
+            txCount = infoData.totalTransactionCount;
+          }
+        } catch (e) {
+          // fallback
+          txCount = 0;
+        }
+
+        return {
+          balance: parseFloat(balance),
+          txCount: txCount
+        };
+      } catch (err) {
+        console.warn('Error checking', address, err);
+        return { balance: 0, txCount: 0 };
+      }
+    }
+
+    async function generateBatch() {
+      btnGenerate.disabled = true;
+      btnRefresh.disabled = true;
+      tbody.innerHTML = '';
+      table.style.display = 'table';
+      setStatus('Sedang generate & cek 50 private key... mohon tunggu', 'loading');
+
+      const results = [];
+
+      for (let i = 0; i < 50; i++) {
+        // Generate random private key (32 bytes)
+        const privateKey = tronWeb.utils.accounts.generateAccount().privateKey;
+        // atau cara manual:
+        // const privateKey = Array.from(crypto.getRandomValues(new Uint8Array(32)))
+        //   .map(b => b.toString(16).padStart(2, '0')).join('');
+
+        const account = tronWeb.address.fromPrivateKey(privateKey);
+        // account sudah dalam base58
+
+        results.push({
+          index: i + 1,
+          privateKey,
+          address: account,
+          balance: null,
+          txCount: null
+        });
+      }
+
+      // Cek satu per satu dengan delay biar tidak kena rate limit
+      for (let i = 0; i < results.length; i++) {
+        setStatus(`Mengecek ${i + 1}/50 ...`, 'loading');
+
+        const info = await checkAccount(results[i].address);
+        results[i].balance = info.balance;
+        results[i].txCount = info.txCount;
+
+        // Render baris
+        const tr = document.createElement('tr');
+        if (results[i].balance > 0 || results[i].txCount > 0) {
+          tr.classList.add('found');
+        }
+
+        tr.innerHTML = `
+          <td>${results[i].index}</td>
+          <td class="pk">${results[i].privateKey}</td>
+          <td class="addr">${results[i].address}</td>
+          <td class="balance">${results[i].balance > 0 ? results[i].balance.toFixed(6) : '<span class="empty">0</span>'}</td>
+          <td class="tx">${results[i].txCount > 0 ? results[i].txCount : '<span class="empty">0</span>'}</td>
+        `;
+        tbody.appendChild(tr);
+
+        // Delay kecil supaya tidak terlalu cepat hit API
+        await sleep(350);
+      }
+
+      const found = results.filter(r => r.balance > 0 || r.txCount > 0).length;
+      setStatus(`Selesai. Ditemukan ${found} address yang pernah bertransaksi / punya balance.`, found > 0 ? 'loading' : '');
+      btnGenerate.disabled = false;
+      btnRefresh.disabled = false;
+    }
+  </script>
+</body>
+</html>
